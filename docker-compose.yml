@@ -1,0 +1,138 @@
+version: '3.9'
+
+# ==============================================================================
+# Notion - Local Development Stack
+#
+# The machine already has a PostgreSQL container running on port 5432, so for
+# day-to-day development start only Redis:
+#
+#   docker compose up -d redis
+#
+# The db/migrate/collab/web services are included for a complete one-command
+# stack on a fresh machine. Credentials are development-only.
+# ==============================================================================
+
+services:
+  # ----------------------------------------------------------------------------
+  # PostgreSQL (optional locally: an existing container can be reused)
+  # ----------------------------------------------------------------------------
+  db:
+    image: postgres:16-alpine
+    container_name: notion-db
+    profiles: ['full']
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: notion
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d notion"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  # ----------------------------------------------------------------------------
+  # Redis - pub/sub fan-out for y-websocket across server instances
+  # ----------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: notion-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ----------------------------------------------------------------------------
+  # One-shot Prisma schema push + demo seed
+  # ----------------------------------------------------------------------------
+  migrate:
+    image: node:20-alpine
+    container_name: notion-migrate
+    profiles: ['full']
+    working_dir: /app
+    volumes:
+      - .:/app
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/notion?schema=public
+    command: >
+      sh -c "npx prisma db push --schema=prisma/schema.prisma && node prisma/seed.js"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  # ----------------------------------------------------------------------------
+  # y-websocket collaboration server
+  # ----------------------------------------------------------------------------
+  collab:
+    build:
+      context: .
+      dockerfile: apps/collab-server/Dockerfile
+    container_name: notion-collab
+    profiles: ['full']
+    ports:
+      - "1234:1234"
+    environment:
+      PORT: 1234
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/notion?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      COLLAB_SECRET: dev-collab-secret-change-me-32-chars
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # ----------------------------------------------------------------------------
+  # Next.js web application
+  # ----------------------------------------------------------------------------
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_APP_URL: http://localhost:3001
+        NEXT_PUBLIC_COLLAB_WS_URL: ws://localhost:1234
+    container_name: notion-web
+    profiles: ['full']
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/notion?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      NEXTAUTH_URL: http://localhost:3001
+      NEXTAUTH_SECRET: dev-secret-key-change-in-production-min32chars
+      COLLAB_SECRET: dev-collab-secret-change-me-32-chars
+      NEXT_PUBLIC_COLLAB_WS_URL: ws://localhost:1234
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      collab:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+    name: notion_pgdata
+  redisdata:
+    name: notion_redisdata

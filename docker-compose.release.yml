@@ -1,0 +1,85 @@
+version: '3.9'
+
+# ==============================================================================
+# Notion - Production Release Deployment Stack
+# Build images first, then run:
+#   docker compose -f docker-compose.release.yml up -d
+# ==============================================================================
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: notion-release-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_production}
+      POSTGRES_DB: ${POSTGRES_DB:-notion}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-notion}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: notion-release-redis
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  collab:
+    image: ${COLLAB_IMAGE:-notion-collab:latest}
+    container_name: notion-release-collab
+    ports:
+      - "1234:1234"
+    environment:
+      PORT: 1234
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-change_me_in_production}@db:5432/${POSTGRES_DB:-notion}?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      COLLAB_SECRET: ${COLLAB_SECRET:-change_me_production_collab_secret}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    image: ${WEB_IMAGE:-notion-web:latest}
+    container_name: notion-release-web
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-change_me_in_production}@db:5432/${POSTGRES_DB:-notion}?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3001}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-change_me_production_secret_32_chars_minimum}
+      COLLAB_SECRET: ${COLLAB_SECRET:-change_me_production_collab_secret}
+      NEXT_PUBLIC_COLLAB_WS_URL: ${NEXT_PUBLIC_COLLAB_WS_URL:-ws://localhost:1234}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      collab:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+    name: notion_release_pgdata
+  redisdata:
+    name: notion_release_redisdata

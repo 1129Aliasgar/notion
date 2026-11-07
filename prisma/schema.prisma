@@ -1,0 +1,158 @@
+// ============================================================================
+// Notion - Prisma schema
+// PostgreSQL is the durable source of truth for identity, hierarchy,
+// permissions, comments and version snapshots. Live document state is
+// replicated as Yjs CRDT updates through y-websocket and Redis.
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  avatarColor  String   @default("#6366f1")
+  createdAt    DateTime @default(now())
+
+  ownedWorkspaces Workspace[]     @relation("WorkspaceOwner")
+  memberships     WorkspaceMember[]
+  pages           Page[]          @relation("PageCreatedBy")
+  pagePermissions PagePermission[]
+  comments        Comment[]
+  versions        NamedVersion[]
+  threads         CommentThread[]
+}
+
+model Workspace {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  icon      String   @default("🗂️")
+  ownerId   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner   User              @relation("WorkspaceOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members WorkspaceMember[]
+  pages   Page[]
+
+  @@index([ownerId])
+}
+
+model WorkspaceMember {
+  workspaceId String
+  userId      String
+  role        String   @default("MEMBER") // OWNER | ADMIN | MEMBER
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, userId])
+  @@index([userId])
+}
+
+model Page {
+  id             String   @id @default(uuid())
+  workspaceId    String
+  parentId       String?
+  title          String   @default("Untitled")
+  icon           String   @default("📄")
+  initialContent String?
+  position       Int      @default(0)
+  archived       Boolean  @default(false)
+  createdById    String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  parent      Page?           @relation("PageTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children    Page[]          @relation("PageTree")
+  createdBy   User            @relation("PageCreatedBy", fields: [createdById], references: [id])
+  permissions PagePermission[]
+  snapshots   DocumentSnapshot[]
+  versions    NamedVersion[]
+  threads     CommentThread[]
+
+  @@index([workspaceId])
+  @@index([parentId])
+}
+
+model PagePermission {
+  pageId    String
+  userId    String
+  role      String   @default("VIEW") // VIEW | COMMENT | EDIT
+  createdAt DateTime @default(now())
+
+  page Page @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([pageId, userId])
+  @@index([userId])
+}
+
+model DocumentSnapshot {
+  id        String   @id @default(uuid())
+  pageId    String
+  hash      String
+  ydocState Bytes
+  createdAt DateTime @default(now())
+
+  page Page @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@unique([pageId, hash])
+  @@index([pageId, createdAt])
+}
+
+model NamedVersion {
+  id          String   @id @default(uuid())
+  pageId      String
+  name        String
+  hash        String
+  ydocState   Bytes
+  createdById String
+  createdAt   DateTime @default(now())
+
+  page      Page @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  createdBy User @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([pageId, createdAt])
+}
+
+model CommentThread {
+  id          String   @id @default(uuid())
+  pageId      String
+  anchor      String // JSON: Y.RelativePosition range + quoted text
+  quote       String?
+  resolved    Boolean  @default(false)
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  page      Page      @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  createdBy User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  comments  Comment[]
+
+  @@index([pageId, createdAt])
+}
+
+model Comment {
+  id        String   @id @default(uuid())
+  threadId  String
+  userId    String
+  content   String
+  createdAt DateTime @default(now())
+
+  thread CommentThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  user   User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+}

@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Notion — Real-time collaborative workspace</title>
+  <meta name="description" content="A Notion-style collaborative workspace built with Next.js, Yjs CRDTs, y-websocket, PostgreSQL and Redis.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #08090c;
+      --panel: #0f1117;
+      --panel-2: #14161f;
+      --line: #232633;
+      --text: #e8eaf0;
+      --muted: #9aa1b2;
+      --dim: #6b7280;
+      --accent: #7c6cf6;
+      --accent-2: #22d3ee;
+      --green: #34d399;
+      --radius: 16px;
+      --max: 1120px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      background:
+        radial-gradient(900px 500px at 15% -10%, rgba(124, 108, 246, 0.18), transparent 60%),
+        radial-gradient(700px 420px at 90% 0%, rgba(34, 211, 238, 0.10), transparent 55%),
+        var(--bg);
+      color: var(--text);
+      font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    code, pre {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    .wrap {
+      width: min(var(--max), calc(100% - 40px));
+      margin: 0 auto;
+    }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(14px);
+      background: rgba(8, 9, 12, 0.72);
+      border-bottom: 1px solid rgba(35, 38, 51, 0.7);
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      height: 64px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-mark {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, var(--accent), #4f46e5);
+      box-shadow: 0 6px 20px rgba(124, 108, 246, 0.4);
+      font-size: 16px;
+      font-weight: 800;
+      color: white;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 26px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .nav-links a:hover { color: var(--text); }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 11px 18px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      transition: transform 160ms ease, background 160ms ease, border-color 160ms ease;
+    }
+
+    .btn:hover { transform: translateY(-1px); }
+
+    .btn-primary {
+      background: linear-gradient(135deg, var(--accent), #5b4ddb);
+      color: white;
+      box-shadow: 0 10px 26px rgba(124, 108, 246, 0.28);
+    }
+
+    .btn-secondary {
+      background: rgba(255, 255, 255, 0.03);
+      border-color: var(--line);
+      color: var(--text);
+    }
+
+    .btn-secondary:hover { border-color: #3a3f52; }
+
+    .hero {
+      padding: 86px 0 56px;
+      text-align: center;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.025);
+      color: var(--muted);
+      font-size: 13px;
+      margin-bottom: 24px;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.12);
+    }
+
+    h1 {
+      margin: 0 auto;
+      max-width: 900px;
+      font-size: clamp(38px, 6vw, 66px);
+      line-height: 1.04;
+      letter-spacing: -0.045em;
+      font-weight: 800;
+    }
+
+    .gradient {
+      background: linear-gradient(100deg, #c4b5fd 0%, #7c6cf6 40%, #22d3ee 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .lead {
+      max-width: 700px;
+      margin: 22px auto 0;
+      color: var(--muted);
+      font-size: clamp(16px, 2vw, 19px);
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 32px;
+    }
+
+    .hero-shot {
+      margin: 54px auto 0;
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.01));
+      box-shadow: 0 40px 100px rgba(0, 0, 0, 0.55);
+    }
+
+    .hero-shot img {
+      display: block;
+      width: 100%;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    section { padding: 68px 0; }
+
+    .section-head {
+      max-width: 680px;
+      margin-bottom: 36px;
+    }
+
+    .eyebrow {
+      color: var(--accent-2);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: clamp(26px, 3.6vw, 40px);
+      letter-spacing: -0.035em;
+      line-height: 1.12;
+    }
+
+    .section-head p {
+      margin: 14px 0 0;
+      color: var(--muted);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+
+    .card {
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: linear-gradient(180deg, var(--panel-2), var(--panel));
+    }
+
+    .card .icon {
+      display: grid;
+      place-items: center;
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: rgba(124, 108, 246, 0.12);
+      border: 1px solid rgba(124, 108, 246, 0.22);
+      margin-bottom: 16px;
+      font-size: 18px;
+    }
+
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+    }
+
+    .card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .arch {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 18px;
+      align-items: stretch;
+    }
+
+    .arch pre {
+      margin: 0;
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: #0b0d13;
+      color: #c7d2fe;
+      font-size: 12.5px;
+      line-height: 1.75;
+      overflow-x: auto;
+    }
+
+    .arch .steps {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .step {
+      display: flex;
+      gap: 14px;
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--panel);
+    }
+
+    .step b {
+      display: grid;
+      place-items: center;
+      flex: 0 0 26px;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: rgba(34, 211, 238, 0.12);
+      color: var(--accent-2);
+      font-size: 12px;
+    }
+
+    .step span { color: var(--muted); font-size: 14px; }
+
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+    }
+
+    .shot {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      overflow: hidden;
+      background: var(--panel);
+    }
+
+    .shot img { display: block; width: 100%; }
+
+    .shot figcaption {
+      padding: 13px 16px;
+      color: var(--muted);
+      font-size: 13px;
+      border-top: 1px solid var(--line);
+    }
+
+    .split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+
+    .panel {
+      padding: 26px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--panel);
+    }
+
+    .panel h3 { margin: 0 0 14px; font-size: 16px; }
+
+    .panel pre {
+      margin: 0;
+      padding: 16px;
+      border-radius: 10px;
+      background: #0b0d13;
+      border: 1px solid var(--line);
+      color: #d1d5db;
+      font-size: 12.5px;
+      line-height: 1.8;
+      overflow-x: auto;
+    }
+
+    .accounts {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+
+    .accounts th, .accounts td {
+      text-align: left;
+      padding: 10px 8px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .accounts th { color: var(--dim); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
+    .accounts td code { color: #c4b5fd; }
+
+    .docs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .doc-link {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 13px 18px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--panel-2);
+      font-size: 14px;
+      font-weight: 500;
+      transition: border-color 160ms ease, transform 160ms ease;
+    }
+
+    .doc-link:hover { border-color: #3a3f52; transform: translateY(-1px); }
+
+    footer {
+      padding: 40px 0 60px;
+      border-top: 1px solid var(--line);
+      color: var(--dim);
+      font-size: 13px;
+    }
+
+    footer .wrap {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    @media (max-width: 900px) {
+      .grid { grid-template-columns: repeat(2, 1fr); }
+      .arch, .split { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+
+    @media (max-width: 620px) {
+      .grid, .gallery { grid-template-columns: 1fr; }
+      .hero { padding-top: 60px; }
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="#top">
+        <span class="brand-mark">N</span>
+        <span>Notion</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#quickstart">Quickstart</a>
+        <a href="architecture.md">Docs</a>
+      </nav>
+      <a class="btn btn-primary" href="https://github.com/" target="_blank" rel="noopener noreferrer">
+        View repository
+      </a>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="wrap">
+        <div class="pill">
+          <span class="dot"></span>
+          Yjs CRDTs · y-websocket · Redis fan-out
+        </div>
+        <h1>A collaborative workspace with <span class="gradient">real-time editing at its core</span></h1>
+        <p class="lead">
+          Nested pages, rich text, live cursors, anchored comments, version history and per-page
+          permissions. Built with Next.js, Yjs, PostgreSQL and Redis — no Hocuspocus, no Socket.io.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#quickstart">Run it locally</a>
+          <a class="btn btn-secondary" href="#architecture">How it works</a>
+        </div>
+        <div class="hero-shot">
+          <img src="screenshots/editor.png" alt="The Notion collaborative editor with a page tree, toolbar and live presence">
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">Features</div>
+          <h2>Everything a document workspace needs</h2>
+          <p>Designed around CRDTs and durable PostgreSQL state, with the small details that make collaboration feel instant.</p>
+        </div>
+        <div class="grid">
+          <article class="card">
+            <div class="icon">✍️</div>
+            <h3>Conflict-free editing</h3>
+            <p>TipTap and ProseMirror bound to a shared Y.Doc. Concurrent edits merge without locks or overwrite prompts.</p>
+          </article>
+          <article class="card">
+            <div class="icon">🟣</div>
+            <h3>Live presence</h3>
+            <p>Coloured cursors, selection labels, avatars and typing indicators powered by Yjs awareness.</p>
+          </article>
+          <article class="card">
+            <div class="icon">💬</div>
+            <h3>Anchored comments</h3>
+            <p>Threads follow text through insertions and deletions using relative positions, with a quote fallback.</p>
+          </article>
+          <article class="card">
+            <div class="icon">🕘</div>
+            <h3>Named versions</h3>
+            <p>Save snapshots of the live document and compare any version with the current text in a word-level diff.</p>
+          </article>
+          <article class="card">
+            <div class="icon">🔐</div>
+            <h3>Page permissions</h3>
+            <p>View, comment or edit access per page. The WebSocket server re-checks the database on every connection.</p>
+          </article>
+          <article class="card">
+            <div class="icon">🌐</div>
+            <h3>Horizontal scale</h3>
+            <p>Redis pub/sub carries document and awareness updates between collaboration instances.</p>
+          </article>
+          <article class="card">
+            <div class="icon">💾</div>
+            <h3>Offline-first</h3>
+            <p>Editors cache the document in IndexedDB. Reconnects reconcile local changes through the CRDT.</p>
+          </article>
+          <article class="card">
+            <div class="icon">🧾</div>
+            <h3>Snapshot dedup</h3>
+            <p>Autosaves are SHA-256 hashed so idle documents never create duplicate rows in PostgreSQL.</p>
+          </article>
+          <article class="card">
+            <div class="icon">🗂️</div>
+            <h3>Nested pages</h3>
+            <p>A page tree, breadcrumbs, title search and workspace dashboard round out the workspace experience.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">Architecture</div>
+          <h2>Two services, one shared source of truth</h2>
+          <p>The web app handles identity and relational data. The collaboration server speaks the y-websocket protocol and persists CRDT state.</p>
+        </div>
+        <div class="arch">
+          <pre>Browser
+├── TipTap editor
+├── Y.Doc  ◄──── y-protocols sync + awareness ────►  Collab server :1234
+└── y-indexeddb                                          ├── token + DB access check
+                                                         ├── in-memory DocRoom
+Next.js :3001                                            ├── SHA-256 snapshots
+├── server components                                    └── Redis pub/sub
+├── REST API
+├── NextAuth
+└── HMAC collab tokens
+
+PostgreSQL 16  ──  users · workspaces · pages · permissions
+                  comments · versions · document snapshots</pre>
+          <div class="steps">
+            <div class="step"><b>1</b><span>The browser requests a short-lived HMAC token from <code>/api/collab-token</code>.</span></div>
+            <div class="step"><b>2</b><span><code>y-websocket</code> connects to <code>/&lt;pageId&gt;?token=...</code>.</span></div>
+            <div class="step"><b>3</b><span>The server verifies the signature and re-checks page access in PostgreSQL.</span></div>
+            <div class="step"><b>4</b><span>Updates sync through the CRDT; snapshots are debounced and hashed.</span></div>
+            <div class="step"><b>5</b><span>Redis fans updates out to every other collaboration instance.</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="screenshots">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">Screenshots</div>
+          <h2>The workspace in action</h2>
+          <p>Generated from the running application with Playwright.</p>
+        </div>
+        <div class="gallery">
+          <figure class="shot">
+            <img src="screenshots/workspaces.png" alt="Workspace dashboard">
+            <figcaption>Workspace dashboard with page and member counts</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="screenshots/comments.png" alt="Comment sidebar">
+            <figcaption>Anchored comment threads</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="screenshots/versions.png" alt="Version history panel">
+            <figcaption>Named version history</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="screenshots/version-diff.png" alt="Version diff modal">
+            <figcaption>Word-level diff against the live document</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="screenshots/editor-dark.png" alt="Dark mode editor">
+            <figcaption>Dark mode editor</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="screenshots/workspaces-mobile.png" alt="Mobile workspace dashboard">
+            <figcaption>Mobile dashboard</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow">Quickstart</div>
+          <h2>Running locally</h2>
+          <p>Redis is the only container needed if PostgreSQL is already running.</p>
+        </div>
+        <div class="split">
+          <div class="panel">
+            <h3>Setup</h3>
+            <pre>npm install
+cp .env.example .env
+
+# start Redis only
+docker compose up -d redis
+
+# generate client, push schema, seed demo data
+npm run db:setup
+
+# web :3001 + collab :1234
+npm run dev</pre>
+          </div>
+          <div class="panel">
+            <h3>Demo accounts</h3>
+            <table class="accounts">
+              <thead>
+                <tr><th>Name</th><th>Email</th><th>Access</th></tr>
+              </thead>
+              <tbody>
+                <tr><td>Alex Chen</td><td><code>alex@notion.dev</code></td><td>Owner</td></tr>
+                <tr><td>Priya Sharma</td><td><code>priya@notion.dev</code></td><td>Editor</td></tr>
+                <tr><td>Marcus Reed</td><td><code>marcus@notion.dev</code></td><td>View only</td></tr>
+              </tbody>
+            </table>
+            <p style="color: var(--muted); font-size: 13px; margin: 14px 0 0;">
+              Password for all demo users: <code style="color: #c4b5fd;">password123</code>
+            </p>
+          </div>
+        </div>
+        <div style="margin-top: 18px;" class="docs">
+          <a class="doc-link" href="architecture.md">📐 Architecture</a>
+          <a class="doc-link" href="API.md">🔌 API reference</a>
+          <a class="doc-link" href="TESTING.md">🧪 Testing</a>
+          <a class="doc-link" href="../README.md">📖 README</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>Notion — a Yjs + y-websocket collaborative workspace.</span>
+      <span>Next.js · PostgreSQL · Redis · Prisma</span>
+    </div>
+  </footer>
+
+</body>
+</html>
