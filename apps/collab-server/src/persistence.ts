@@ -1,5 +1,5 @@
 import * as Y from 'yjs';
-import { prisma, computeStateHash } from '@notion/shared';
+import { prisma, computeStateHash, populateYDocFromContent, type ImportFormat } from '@notion/shared';
 
 /** Loads the most recent durable snapshot for a page. */
 export async function loadPageSnapshot(pageId: string): Promise<Uint8Array | null> {
@@ -94,74 +94,15 @@ export async function pruneSnapshots(pageId: string, keep = 120): Promise<void> 
   }
 }
 
-function appendBlock(
-  fragment: Y.XmlFragment,
-  tag: string,
-  text: string,
-  attrs: Record<string, string> = {}
-): void {
-  const element = new Y.XmlElement(tag);
-  for (const [key, value] of Object.entries(attrs)) {
-    element.setAttribute(key, value);
-  }
-  const xmlText = new Y.XmlText();
-  if (text.length > 0) xmlText.insert(0, text);
-  element.insert(0, [xmlText]);
-  fragment.insert(fragment.length, [element]);
-}
-
 /**
- * Turns the plain-text / lightweight markdown starter content into a
- * ProseMirror-compatible Y.XmlFragment. This means seeded pages open with
+ * Turns starter content or lightweight markdown into a ProseMirror-compatible
+ * Y.XmlFragment using the shared parser. This means seeded pages open with
  * real content instead of an empty canvas.
  */
-export function seedDocumentFromText(doc: Y.Doc, content: string): void {
-  const fragment = doc.getXmlFragment('default');
-  if (fragment.length > 0) return;
-
-  const lines = content.replace(/\r\n/g, '\n').split('\n');
-  let bulletBuffer: string[] = [];
-
-  const flushBullets = () => {
-    if (bulletBuffer.length === 0) return;
-    const list = new Y.XmlElement('bulletList');
-    bulletBuffer.forEach((item, index) => {
-      const listItem = new Y.XmlElement('listItem');
-      const paragraph = new Y.XmlElement('paragraph');
-      const text = new Y.XmlText();
-      if (item.length > 0) text.insert(0, item);
-      paragraph.insert(0, [text]);
-      listItem.insert(0, [paragraph]);
-      list.insert(index, [listItem]);
-    });
-    fragment.insert(fragment.length, [list]);
-    bulletBuffer = [];
-  };
-
-  doc.transact(() => {
-    for (const rawLine of lines) {
-      const line = rawLine.trimEnd();
-
-      if (line.startsWith('- ')) {
-        bulletBuffer.push(line.slice(2).trim());
-        continue;
-      }
-      flushBullets();
-
-      if (line.trim() === '') continue;
-
-      if (line.startsWith('### ')) {
-        appendBlock(fragment, 'heading', line.slice(4), { level: '3' });
-      } else if (line.startsWith('## ')) {
-        appendBlock(fragment, 'heading', line.slice(3), { level: '2' });
-      } else if (line.startsWith('# ')) {
-        appendBlock(fragment, 'heading', line.slice(2), { level: '1' });
-      } else if (line.startsWith('> ')) {
-        appendBlock(fragment, 'blockquote', line.slice(2));
-      } else {
-        appendBlock(fragment, 'paragraph', line);
-      }
-    }
-    flushBullets();
-  });
+export function seedDocumentFromText(
+  doc: Y.Doc,
+  content: string,
+  format: ImportFormat = 'markdown'
+): void {
+  populateYDocFromContent(doc, content, format);
 }

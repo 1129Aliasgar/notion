@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { PageTree, type PageTreeNodeData } from './PageTree';
 import { CreateWorkspaceDialog } from './CreateWorkspaceDialog';
+import { ImportFileButton } from './ImportFileButton';
 import { UserMenu } from '@/components/UserMenu';
 import { cn, formatRelative } from '@/lib/utils';
 
@@ -254,6 +255,14 @@ export function WorkspaceShell({
             )}
             New page
           </button>
+
+          {canCreate && (
+            <ImportFileButton
+              workspaceId={workspace.id}
+              workspaceSlug={workspace.slug}
+              placement="sidebar"
+            />
+          )}
         </div>
 
         {/* Page tree */}

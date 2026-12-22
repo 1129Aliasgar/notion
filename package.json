@@ -27,6 +27,7 @@
     "prisma:migrate": "prisma migrate dev --schema=prisma/schema.prisma",
     "prisma:studio": "prisma studio --schema=prisma/schema.prisma",
     "seed": "node prisma/seed.js",
+    "db:clean": "node scripts/clean-db.mjs",
     "db:setup": "npm run prisma:generate && npm run prisma:push && npm run seed"
   },
   "devDependencies": {

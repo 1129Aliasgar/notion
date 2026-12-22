@@ -11,7 +11,8 @@
     "prisma:generate": "prisma generate --schema=../../prisma/schema.prisma"
   },
   "dependencies": {
-    "@prisma/client": "^5.22.0"
+    "@prisma/client": "^5.22.0",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@types/node": "^20.14.10",

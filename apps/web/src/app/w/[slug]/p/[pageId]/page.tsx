@@ -58,6 +58,7 @@ export default async function PageView({
         id: page.id,
         title: page.title,
         icon: page.icon,
+        parentId: page.parentId,
         updatedAt: page.updatedAt.toISOString(),
         workspace: page.workspace,
         createdBy: page.createdBy,

@@ -98,12 +98,36 @@ export async function DELETE(
   if (!user) return jsonError('Unauthorized', 401);
 
   const access = await resolvePageAccess(user.id, params.id);
-  if (!access?.canEdit) return jsonError('You do not have edit access to this page', 403);
+  if (!access) return jsonError('Page not found or access denied', 404);
+  if (!access.canManage) {
+    return jsonError('Only page managers and workspace owners can delete this page', 403);
+  }
 
-  await prisma.page.update({
-    where: { id: params.id },
-    data: { archived: true },
-  });
+  // Archive the page together with all descendants so nested pages never
+  // become orphaned-but-accessible after their parent is removed.
+  const ids = [params.id];
+  let frontier = [params.id];
+  let guard = 0;
+  while (frontier.length > 0 && guard < 50) {
+    guard += 1;
+    const children = await prisma.page.findMany({
+      where: { parentId: { in: frontier } },
+      select: { id: true },
+    });
+    const next = children.map((child) => child.id).filter((id) => !ids.includes(id));
+    if (next.length === 0) break;
+    ids.push(...next);
+    frontier = next;
+  }
+
+  await prisma.$transaction(
+    ids.map((id) =>
+      prisma.page.update({
+        where: { id },
+        data: { archived: true },
+      })
+    )
+  );
 
   return NextResponse.json({ ok: true });
 }

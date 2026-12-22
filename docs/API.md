@@ -143,6 +143,47 @@ Requires any workspace role.
 }
 ```
 
+### Import a document
+
+`POST /api/workspaces/:id/import`
+
+Requires an authenticated workspace member, owner or admin (any workspace role). The request body
+is `multipart/form-data` with a single `file` field.
+
+Allowed files:
+
+- Extension: `.txt` or `.md` (case-insensitive)
+- MIME type: `text/plain` for `.txt`; `text/plain`, `text/markdown`, `text/x-markdown`,
+  `application/octet-stream` or an empty browser-reported MIME type for `.md`. A spoofed MIME
+  type is rejected even with a supported extension.
+- Maximum size: **1 MiB** (`1,048,576` bytes)
+- Strict UTF-8 with optional BOM stripping, non-empty after trimming, no NUL or control
+  characters (tab, LF and CR are allowed), and no binary content.
+
+The server parses `.txt` as paragraphs and `.md` with the shared Markdown parser (H1–H3 headings,
+paragraphs, bullet/ordered lists, blockquotes, fenced code blocks, inline bold/italic), creates a
+normal `Page` whose title is derived from the filename (underscores become spaces, extension
+removed, truncated to 120 characters), and immediately stores the initial encoded Yjs
+`DocumentSnapshot`. The returned page can be edited, saved, reopened and shared like any other
+page.
+
+Success `201` returns the created page row (same shape as create page).
+
+| Status | Meaning |
+| :--- | :--- |
+| `400` | Missing file, unsupported extension/MIME type, empty/whitespace-only file, binary/control characters, invalid UTF-8, or malformed multipart form |
+| `401` | Not authenticated |
+| `403` | Not a member/owner/admin of the workspace |
+| `413` | File exceeds 1 MiB |
+| `500` | Unexpected persistence failure |
+
+```json
+{ "error": "Unsupported file type. Please upload a .txt or .md file." }
+```
+
+The browser performs the same validation locally before uploading so obvious invalid files never
+reach the server; the server repeats all checks for direct API callers.
+
 ---
 
 ## Pages
@@ -205,11 +246,27 @@ A page cannot be its own parent, and a new parent must be in the same workspace.
 
 `DELETE /api/pages/:id`
 
-Requires `canEdit`. Performs a soft delete (`archived: true`).
+Requires `canManage` (workspace owner, workspace admin or page creator). Performs a soft delete
+(`archived: true`) on the page and recursively archives all of its descendant pages in a single
+transaction, so nested pages cannot remain accessible after their parent is removed.
+
+| Status | Meaning |
+| :--- | :--- |
+| `401` | Not authenticated |
+| `403` | Authenticated but not a manager of the page |
+| `404` | Page does not exist or is already archived |
 
 ```json
 { "ok": true }
 ```
+
+The editor exposes this action only to users with `canManage`: the page actions menu shows
+**Archive document**, which opens a confirmation dialog explaining that descendant pages are
+archived recursively and that this is a soft archive. The dialog shows a loading state, surfaces
+API errors, prevents double submission, and on success navigates to the parent page (or the
+workspace home for a top-level page) and refreshes the page tree and dashboard so the archived
+pages disappear immediately. Non-managers never see the action, and the API still rejects direct
+requests with `403`.
 
 ---
 
@@ -268,13 +325,12 @@ Requires `canManage`.
 
 `PATCH /api/pages/:id/permissions`
 
-Requires `canManage`. Upserts the permission.
+Requires `canManage`. Upserts the permission. The target user must exist (`404` if not found),
+and the workspace owner's access cannot be changed (`400`).
 
 ```json
 { "userId": "user_...", "role": "COMMENT" }
 ```
-
-The workspace owner's access cannot be changed.
 
 ### Remove a permission
 

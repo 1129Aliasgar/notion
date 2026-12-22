@@ -103,6 +103,30 @@ export default async function WorkspaceLayout({
     include: { members: { where: { userId: user.id }, select: { role: true } } },
   });
 
+  const switcherWorkspaces = workspaceRows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    slug: row.slug,
+    icon: row.icon,
+    role: row.ownerId === user.id ? 'OWNER' : row.members[0]?.role ?? 'MEMBER',
+  }));
+
+  // Users who only have explicit page permissions are not workspace members,
+  // but the shared workspace must still be reachable from the navigation.
+  if (!switcherWorkspaces.some((item) => item.id === workspace.id)) {
+    switcherWorkspaces.unshift({
+      id: workspace.id,
+      name: workspace.name,
+      slug: workspace.slug,
+      icon: workspace.icon,
+      role: isMember
+        ? workspace.ownerId === user.id
+          ? 'OWNER'
+          : workspace.members[0]?.role ?? 'MEMBER'
+        : 'SHARED',
+    });
+  }
+
   return (
     <WorkspaceShell
       workspace={{
@@ -111,13 +135,7 @@ export default async function WorkspaceLayout({
         slug: workspace.slug,
         icon: workspace.icon,
       }}
-      workspaces={workspaceRows.map((row) => ({
-        id: row.id,
-        name: row.name,
-        slug: row.slug,
-        icon: row.icon,
-        role: row.ownerId === user.id ? 'OWNER' : row.members[0]?.role ?? 'MEMBER',
-      }))}
+      workspaces={switcherWorkspaces}
       pages={buildTree(pageRows)}
       user={user}
       canCreate={isMember}

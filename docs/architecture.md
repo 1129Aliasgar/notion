@@ -66,19 +66,27 @@ flowchart TB
 
 The single source of truth for domain logic that both the web app and the collaboration server need:
 
-- `prisma/client.ts` – singleton Prisma client.
-- `access.ts` – `computePageAccess` and `resolvePageAccess`, used by API routes and WebSocket auth.
-- `token.ts` – HMAC signing and verification for collaboration tokens.
-- `utils.ts` – slugs, SHA-256 hashing, avatar colours.
-- `types.ts` – `PageRole`, `WorkspaceRole`, `PageAccess`, DTOs and the `YDocEvent` type.
+- `prisma/client.ts` - singleton Prisma client.
+- `access.ts` - `computePageAccess`, `resolvePageAccess` and `resolveWorkspaceRole`, used by API routes and WebSocket auth.
+- `token.ts` - HMAC signing and verification for collaboration tokens.
+- `utils.ts` - slugs, SHA-256 hashing, avatar colours.
+- `types.ts` - `PageRole`, `WorkspaceRole`, `PageAccess`, DTOs and the `YDocEvent` type.
+- `documents.ts` - `isDocumentOwnedBy` and `partitionDocuments`, the shared ownership model used by the dashboard (owned = page creator or workspace owner; everything else accessible is shared).
+- `documentContent.ts` - plain-text and Markdown parser plus Yjs fragment seeding helpers shared by the import route and collaboration server. Headings store a numeric `level` attribute so `y-prosemirror` matches TipTap's heading schema.
 
 Client components import **types only** from this package. This keeps Node-only modules (crypto, Prisma) out of the browser bundle.
 
 ### `apps/web`
 
 - **Server components** load workspace/page data with Prisma and enforce access before rendering.
-- **Route handlers** implement the REST API (`/api/*`).
-- **Client components** own the editor, dialogs, sidebars and theme.
+  `/workspaces` reuses `computePageAccess` and `partitionDocuments` to build My Documents and
+  Shared With Me. The workspace layout adds a shared-only workspace to the switcher so users with
+  only explicit page permissions can still navigate.
+- **Route handlers** implement the REST API (`/api/*`), including
+  `POST /api/workspaces/:id/import` for validated `.txt`/`.md` uploads.
+- **Client components** own the editor, dialogs, sidebars and theme. The editor registers
+  TipTap's `Underline` extension; `ImportFileButton` runs the shared file validation before
+  uploading; `ShareDialog` renders read-only when `canManage` is false.
 - `useCollab` creates the `Y.Doc`, fetches a collaboration token, connects `WebsocketProvider` and exposes status/awareness helpers.
 
 ### `apps/collab-server`
@@ -140,9 +148,29 @@ Derived capabilities:
 - `canView` – any role.
 - `canComment` – `COMMENT` or `EDIT`.
 - `canEdit` – `EDIT`.
-- `canManage` – workspace owner, workspace `ADMIN`, or page creator.
+- `canManage` - workspace owner, workspace `ADMIN`, or page creator.
 
 The API uses this for every page-scoped request. The WebSocket server uses it twice: when signing a token (in the web API) and again when a socket connects. The second check means a revoked collaborator cannot keep using an old token after the permission changes.
+
+Page deletion (`DELETE /api/pages/:id`) requires `canManage` and recursively archives all
+descendants in one transaction. The editor's page actions menu exposes **Archive document** only
+when `canManage` is true, confirms the recursive soft archive in a dialog, prevents double
+submissions, surfaces errors, and navigates to the parent page or workspace home then refreshes
+server data so the sidebar and dashboard drop the archived pages immediately. Sharing mutations
+require `canManage`; the sharing dialog shows a read-only notice and static roles to other users.
+
+The profile dropdown (`UserMenu`) is portaled to `document.body` and positioned with the pure
+`computePopoverPosition` helper, which chooses top/bottom placement from available space and
+clamps coordinates, width and max height to the viewport (with internal scrolling) so opening it
+never changes document height or horizontal scroll. Outside clicks and Escape close it, focus
+returns to the trigger, Arrow/Home/End keys move between items, and resize/scroll events
+reposition it. See `apps/web/src/lib/popover-position.ts` and
+`apps/web/src/lib/popover-position.test.ts`.
+
+For the dashboard, `partitionDocuments` classifies each accessible, non-archived page as **My
+Documents** when the current user created it or owns its workspace, and **Shared With Me**
+otherwise (workspace membership or explicit page permission). The dashboard still computes the
+effective `PageAccess` for every row, so the role badge and subsequent page guards agree.
 
 ---
 
@@ -192,7 +220,20 @@ sequenceDiagram
 - Autosave runs on a 1.5-second debounce and every 30 seconds for active rooms.
 - Disconnecting the last client flushes the room.
 - `pruneSnapshots` keeps the newest 120 autosaves per page.
-- When a page has no snapshot, `loadPageSeed` reads `Page.initialContent` and `seedDocumentFromText` converts lightweight markdown (headings, bullets, quotes, paragraphs) into the ProseMirror-compatible `Y.XmlFragment`.
+- When a page has no snapshot, `loadPageSeed` reads `Page.initialContent` and `seedDocumentFromText` delegates to the shared `populateYDocFromContent`, which converts plain text or Markdown (headings, paragraphs, bullet/ordered lists, blockquotes, fenced code, inline bold/italic) into the ProseMirror-compatible `Y.XmlFragment`.
+
+### Document import flow
+
+1. The user selects a `.txt` or `.md` file in the sidebar or workspace home.
+2. `validateImportFile` checks extension, MIME allowlist, 1 MiB limit, emptiness, NUL/control
+   bytes and strict UTF-8 decoding, and derives a clean title from the filename.
+3. The valid file is uploaded as `multipart/form-data` to
+   `POST /api/workspaces/:id/import`; the server repeats the exact same validation.
+4. `parseDocumentContent` produces a block tree and `createYDocStateFromContent` encodes a
+   complete Yjs state. The route creates a normal `Page` (root-level, owned by the uploader) and
+   immediately inserts a `DocumentSnapshot` with that state in the same transaction.
+5. Opening the page hydrates the room from that snapshot (see persistence above), so imported
+   content is editable, saveable, shareable and durable immediately.
 
 ---
 
@@ -256,4 +297,9 @@ When a client creates a comment, saves a version or renames a page, it appends a
 - Collaboration tokens are HMAC-SHA256 signed, scoped to one `pageId`, expire after 12 hours and are compared with `timingSafeEqual`.
 - Every page-scoped API route resolves access from the database; there is no client-trusted role.
 - The WebSocket server re-checks access on connect and enforces write permissions at the protocol layer.
+- Import validates extension/MIME/type/size/encoding/binary content on both client and server and
+  requires workspace access; uploaded content is never executed.
+- Page deletion is restricted to managers in both the UI and API, archives descendants
+  recursively, and keeps pages hidden everywhere through `archived: false` filters; sharing
+  mutations validate the target user and are hidden/disabled for non-managers.
 - Prisma parameterises all queries.

@@ -51,14 +51,20 @@ Vitest runs in Node and covers pure logic:
 | `apps/shared/src/token.test.ts` | HMAC signing, verification, tampering, expiry and page scoping |
 | `apps/shared/src/utils.test.ts` | Slugs, SHA-256 hashing, avatar colour selection |
 | `apps/web/src/lib/yjs/diff.test.ts` | Word-level diff used by the version comparison modal |
+| `apps/shared/src/documentContent.test.ts` | TXT paragraph parsing, BOM stripping, Markdown H1–H3/paragraphs/lists/quotes/code, inline bold/italic, unmatched markers, Y.XmlFragment construction and Yjs state round-trip |
+| `apps/shared/src/documents.test.ts` | Ownership rules (`createdById` / workspace owner) and My Documents vs Shared With Me partitioning |
+| `apps/web/src/lib/import-file.test.ts` | `.txt`/`.md` validation: extensions, MIME spoofing, empty/whitespace, 1 MiB limit, binary/NUL/control characters, invalid UTF-8, BOM, clean filename titles |
+| `apps/collab-server/src/auth.test.ts` | Collaboration token authorization: missing/malformed/page-mismatched tokens, DB re-check, token role never overrides DB role, VIEW/COMMENT/EDIT roles |
+| `apps/web/src/lib/popover-position.test.ts` | Viewport-aware profile menu placement: top-right header trigger opens below and stays inside; bottom sidebar trigger opens above; short viewports cap height for internal scrolling; narrow viewports shrink/clamp width; off-screen triggers stay non-negative |
 
+The pre-existing test files above are unchanged; all new tests live in separate files.
 Watch mode:
 
 ```bash
 npm run test:watch
 ```
 
-Expected result: **4 files, 20 tests passing**.
+Expected result: **9 files, 49 tests passing**.
 
 ---
 
@@ -75,9 +81,87 @@ Playwright config:
 - `webServer` runs `npm run dev` unless one is already available
 - Traces and screenshots are retained on failure
 
-Spec: `e2e/collaboration.spec.ts`.
+Specs:
 
-### Scenario 1 – Authentication and seeded workspace
+- `e2e/collaboration.spec.ts` — original 3 scenarios (unchanged).
+- `e2e/assignment-features.spec.ts` — 13 new assignment scenarios covering underline, import,
+  dashboard partitioning, permissions, share dialog, unauthorized REST/token access and
+  WebSocket authorization.
+- `e2e/final-polish.spec.ts` — 8 new UI scenarios covering the manager-only archive action and
+  confirmation, recursive descendant archiving, double-submit/error handling, navigation and
+  sidebar/dashboard removal, non-manager denial, and profile menu viewport behavior.
+
+Run one spec or test with `npx playwright test e2e/assignment-features.spec.ts`,
+`npx playwright test e2e/final-polish.spec.ts` or
+`npx playwright test -g "imports a .txt"`.
+
+### New assignment scenarios (`e2e/assignment-features.spec.ts`)
+
+1. **Underline formatting** — apply underline from the toolbar, type, verify `<u>` in the editor,
+   refresh and verify the underlined text persists.
+2. **TXT import** — upload a uniquely named `.txt`, verify the cleaned filename title, paragraphs,
+   content after refresh, and navigation to the new page.
+3. **Markdown import** — upload a uniquely named `.md` with H1/H2/H3, paragraph, bold/italic,
+   bullet list, ordered list and blockquote; verify rendered HTML and refresh persistence.
+4. **Rejected imports** — unsupported `.pdf` and empty `.txt` are rejected in the UI with an
+   inline error and by the API with `400`; no page is created.
+5. **My Documents vs Shared With Me** — sign in as Marcus; verify his created page is in My
+   Documents, Alex's pages are in Shared With Me with owner name and effective role badges.
+6. **Shared-only navigation** — register a fresh outsider user, create and share a fresh page as
+   Alex, verify the outsider sees it in Shared With Me, can open it read-only, sees it in the
+   sidebar, and can reach the workspace via the switcher.
+7. **VIEW enforcement** — Marcus (VIEW) cannot type in the UI, gets `403` for rename, version
+   save and comment creation, and WebSocket document updates are not applied/incremented.
+8. **COMMENT enforcement** — Marcus (COMMENT) cannot type or rename/save versions, but can create
+   and delete a comment; collab token reports `COMMENT`.
+9. **EDIT enforcement** — Priya creates a page, edits content and renames it; edits and title
+   persist after refresh.
+10. **Read-only share dialog** — Marcus on the VIEW page sees a read-only notice, no invite input,
+    no role selects and no Share button, while the access list remains visible.
+11. **Manager share dialog** — Alex on Welcome to Notion sees the invite form and role selects.
+12. **Unauthorized user** — freshly registered outsider gets `404` for page/permissions/token,
+    `403` for page PATCH and workspace import, and is redirected away from the page route.
+13. **WebSocket token rejection** — connecting without a token closes with code `4001`.
+
+### UI polish scenarios (`e2e/final-polish.spec.ts`)
+
+1. **Archive confirmation and cancel** — as Alex, open a fresh page's actions menu, verify the
+   confirmation mentions recursive descendants and soft archive, cancel/Escape without any
+   `DELETE` request, and confirm the page remains accessible.
+2. **Archive page and descendants** — open a parent page with a child, confirm the action,
+   observe the loading/disabled state and single `DELETE` request, land on workspace home, and
+   verify the parent and child disappear from the sidebar/dashboard and return `404` from the
+   API.
+3. **Nested page navigation** — archive a child page and confirm navigation lands on its parent
+   page with the parent still present.
+4. **Non-manager denial** — an ordinary `EDIT` collaborator (Marcus) and an outsider see no page
+   actions/archive control; direct `DELETE` calls return `403` (collaborator) or `404` (outsider)
+   and the page remains accessible.
+5. **Archive API error handling** — intercept `DELETE` with a `500` JSON error, verify the dialog
+   shows the server error, stays open, re-enables the action for retry, and does not navigate or
+   remove the page.
+6. **Dashboard profile menu viewport checks** — at desktop, tablet and mobile widths verify the
+   menu stays inside the viewport, opens below the header trigger, has internal scroll support,
+   does not change document/body height or horizontal scroll, closes on Escape with focus
+   returned to the trigger, and closes on outside click.
+7. **Bottom sidebar profile menu** — in a short viewport verify the menu opens above the trigger,
+   stays inside the viewport, caps height and scrolls internally without changing document
+   dimensions.
+8. **Mobile sidebar profile menu** — open the mobile sidebar, verify the menu stays inside the
+   viewport with no horizontal overflow and closes with Escape.
+
+Test data isolation: new tests use timestamped titles/filenames and freshly registered emails;
+the shared-only scenario creates a fresh page instead of altering seeded permissions, and the
+archive scenarios create their own pages. E2E runs assume a freshly seeded database
+(`npm run db:setup`, or `npm run seed` to restore archived seed pages) and, like the original
+suite, leave created demo/test rows in the local database. Existing tests were not edited.
+
+Expected combined result: **24 tests passing** (3 existing + 13 assignment features + 8 final
+polish).
+
+### Original scenarios (`e2e/collaboration.spec.ts`)
+
+### Scenario 1 - Authentication and seeded workspace
 
 1. Open `/login`.
 2. Sign in as **Alex Chen** using the demo button.
@@ -208,10 +292,27 @@ Useful before a release:
 - [ ] Create a comment, edit text above it and confirm the highlight follows the text.
 - [ ] Reply to, resolve and delete a comment thread.
 - [ ] Save a named version and compare it with the live document.
-- [ ] Share a page with Marcus as `VIEW`; confirm the editor is read-only.
+- [ ] Toggle underline from the toolbar, type, refresh and confirm the underline persists.
+- [ ] Import a `.txt` and a `.md` file; confirm clean titles, Markdown structure, persistence and
+      normal editing/sharing.
+- [ ] Try importing `.pdf`, an empty `.txt`, an oversized file and a binary file; confirm each is
+      rejected in the UI and via the API.
+- [ ] Confirm My Documents and Shared With Me show the right pages, owners and effective roles.
+- [ ] Sign in as a non-member with only a page share and confirm the workspace/page is reachable
+      from the dashboard and switcher.
+- [ ] Share a page with Marcus as `VIEW`; confirm the editor and Share dialog are read-only.
 - [ ] Change Marcus to `COMMENT`; confirm he can comment but not edit.
 - [ ] Change Marcus to `EDIT`; confirm typing works.
 - [ ] Remove Marcus's permission; confirm a new connection is rejected.
+- [ ] Confirm non-managers see no archive action and receive `403` from `DELETE /api/pages/:id`;
+      as a manager use **Archive document**, cancel once, then confirm and verify the
+      confirmation explains recursive descendants, double-submit is blocked, the UI navigates to
+      the parent or workspace home, and parent/descendants disappear from sidebar/dashboard
+      immediately.
+- [ ] Open the profile menu from the dashboard header and sidebar at desktop, tablet, mobile and
+      short viewport sizes: it stays inside the viewport, opens above/below as space allows,
+      scrolls internally when capped, never changes document height or horizontal scroll, and
+      closes on outside click/Escape with keyboard focus return.
 - [ ] Stop Redis and confirm single-instance editing still works.
 - [ ] Check `/health` and `/stats` on the collaboration server.
 - [ ] Run the app in dark mode and on a mobile viewport.

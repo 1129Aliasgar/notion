@@ -48,11 +48,28 @@ The repository is an npm-workspace monorepo with three packages:
 ### Authentication and workspaces
 - Credentials login with bcrypt password hashes and NextAuth JWT sessions.
 - Registration creates a personal workspace with a welcome page.
-- Workspace dashboard with page/member counts and one-click demo accounts.
-- Nested page tree, breadcrumbs, create/rename/archive pages and full-text title search.
+- Workspace dashboard with **My Documents** and **Shared With Me** sections, including owner,
+  workspace and effective role for every accessible document.
+- One-click demo accounts, plus nested page tree, breadcrumbs, create/rename pages and
+  full-text title search.
+- The profile menu is rendered in a viewport-aware portal: it positions above or below the
+  trigger, clamps to the viewport with internal scrolling, never changes document layout height
+  or horizontal scroll, and supports outside-click, Escape and keyboard navigation.
+- Pages expose a manager-only actions menu with an **Archive document** action. The confirmation
+  explains that archiving also recurses into all nested descendant pages; the soft archive
+  removes the page from the sidebar and dashboard immediately and returns you to the parent page
+  or workspace home.
 
 ### Real-time editing
 - TipTap editor bound to `Y.XmlFragment` through `y-prosemirror`.
+- Rich text including headings, lists, quotes, code blocks, bold, italic and **underline**.
+- Import `.txt` and `.md` files from the workspace sidebar or workspace home. Client and server
+  share the same validation: `.txt`/`.md` extension plus MIME allowlist, 1 MiB limit, empty and
+  whitespace-only rejection, binary/control-character rejection and strict UTF-8 decoding.
+- Markdown imports preserve H1–H3 headings, paragraphs, bullet and ordered lists, blockquotes,
+  fenced code blocks, and inline bold/italic formatting. Imported pages are normal pages with a
+  title derived from the filename and an immediate Yjs snapshot, so they can be edited, saved,
+  reopened and shared.
 - Presence avatars with connection status (`Live`, `Connecting`, `Offline`).
 - Coloured remote cursors and selection labels.
 - Typing indicators driven by Yjs awareness.
@@ -81,7 +98,12 @@ Access resolution (shared by HTTP and WebSocket code):
 3. Workspace member → `EDIT`
 4. Otherwise → no access
 
-Page creators, workspace admins and the workspace owner can manage sharing. The WebSocket server re-checks the database on every connection, so revoking access takes effect on the next connect.
+Page creators, workspace admins and the workspace owner can manage sharing. Other users see a
+read-only sharing dialog with the current access list. Archiving an **Archive document** through
+the editor's page actions menu is shown only when `canManage` is true and calls
+`DELETE /api/pages/:id`, which soft-archives the page together with all descendants; non-managers
+can neither see the action nor call the endpoint. The WebSocket server re-checks the database on
+every connection, so revoking access takes effect on the next connect.
 
 ### Scaling
 - One Redis pub/sub channel per document for updates (`notion:doc:<pageId>:u`) and one for awareness (`notion:doc:<pageId>:a`).
@@ -254,7 +276,7 @@ All demo users share the password `password123`:
 | :--- | :--- | :--- |
 | Alex Chen | `alex@notion.dev` | Owner of **Notion HQ** |
 | Priya Sharma | `priya@notion.dev` | Workspace member, editor |
-| Marcus Reed | `marcus@notion.dev` | Explicit **VIEW** access on the roadmap page |
+| Marcus Reed | `marcus@notion.dev` | Explicit **COMMENT** on Welcome to Notion and **VIEW** on Product roadmap |
 
 The login screen also exposes one-click demo buttons.
 
@@ -280,7 +302,10 @@ The login screen also exposes one-click demo buttons.
 npm test
 ```
 
-Covers access resolution, HMAC token signing/verification, slug/hash helpers and the word diff.
+Covers access resolution, HMAC token signing/verification, slug/hash helpers, the word diff,
+TXT/Markdown parsing into Yjs structures, document ownership partitioning, import file
+validation, collaboration token authorization and viewport-aware popover positioning. Current
+result: **9 files, 49 tests passing**.
 
 ### End-to-end
 
@@ -288,11 +313,24 @@ Covers access resolution, HMAC token signing/verification, slug/hash helpers and
 npm run test:e2e
 ```
 
-Playwright drives three scenarios with real browsers:
+Playwright drives three specs with real browsers:
 
-- Login and seeded workspace rendering
-- Two independent users editing, seeing cursors, commenting and creating versions in real time
-- A view-only collaborator being unable to mutate the document
+- `e2e/collaboration.spec.ts` (existing, unchanged): login and seeded workspace rendering;
+  two independent users editing, seeing cursors, commenting and creating versions in real time;
+  a view-only collaborator unable to mutate the document.
+- `e2e/assignment-features.spec.ts` (new): underline persistence; `.txt` and `.md` import with
+  refresh persistence; unsupported/empty import rejection; My Documents vs Shared With Me;
+  shared-only workspace navigation; VIEW/COMMENT/EDIT enforcement via UI, REST and WebSocket;
+  read-only vs editable share dialog; unauthorized REST/token/page access; WebSocket token
+  rejection.
+- `e2e/final-polish.spec.ts` (new): manager-only archive menu and confirmation, recursive
+  descendant archiving, double-submit prevention, API error handling, parent/workspace-home
+  navigation, sidebar/dashboard removal, non-manager UI and API denial, and profile-menu
+  viewport containment, internal scrolling, layout stability, outside-click and Escape behavior
+  across desktop, tablet and mobile viewports.
+
+Expected result: **3 files, 24 tests passing** (3 existing + 13 assignment + 8 polish). See
+[`docs/TESTING.md`](docs/TESTING.md) for the complete coverage table and test-isolation notes.
 
 ### Redis fan-out
 
@@ -332,11 +370,14 @@ notion/
 │   │       │   ├── w/[slug]/    # workspace shell and page routes
 │   │       │   └── login, register, workspaces
 │   │       ├── components/
-│   │       │   ├── editor/      # PageEditor, toolbar, presence, comments, versions
-│   │       │   ├── workspace/   # shell, page tree, dialogs
+│   │       │   ├── editor/      # PageEditor, toolbar (underline), presence, comments, versions
+│   │       │   ├── workspace/   # shell, page tree, dialogs, ImportFileButton
 │   │       │   └── ui/          # avatar, modal
 │   │       ├── hooks/useCollab.ts
-│   │       └── lib/yjs/         # anchors, diff, events, offline, seeding
+│   │       └── lib/
+│   │           ├── import-file.ts   # shared client/server import validation
+│   │           ├── popover-position.ts # viewport-aware profile popover placement
+│   │           └── yjs/             # anchors, diff, events, offline, seeding
 │   ├── collab-server/           # y-websocket server
 │   │   └── src/
 │   │       ├── server.ts        # protocol, rooms, permissions, buffering
@@ -345,12 +386,19 @@ notion/
 │   │       ├── redis.ts         # multi-instance pub/sub
 │   │       └── index.ts         # HTTP health/stats, shutdown
 │   └── shared/                  # Prisma client, types, access, tokens, utils
+│       └── src/
+│           ├── access.ts        # single source of truth for page access
+│           ├── documentContent.ts # TXT/Markdown parser -> Yjs XML fragment
+│           └── documents.ts     # My Documents vs Shared With Me partitioning
 ├── prisma/
 │   ├── schema.prisma
 │   └── seed.js
-├── e2e/                         # Playwright specs
+├── e2e/                         # Playwright specs (existing, assignment features, final polish)
 ├── scripts/                     # screenshots, scale test, load test
 ├── docs/                        # architecture, API, testing, static showcase
+├── ARCHITECTURE.md              # root assignment architecture overview
+├── AI-WORKFLOW.md               # AI-assisted development workflow and verification
+├── SUBMISSION.md                # submission checklist, deployment guide, video script
 ├── docker-compose.yml           # Redis locally; optional full stack
 ├── docker-compose.release.yml   # production images
 └── package.json
@@ -371,7 +419,10 @@ npm start
 docker compose --profile full up --build
 ```
 
-The release compose file builds the same services with production environment defaults.
+The release compose file runs the production images with environment-variable defaults.
+This repository has **not** been deployed to a public URL from the current environment; see
+[`SUBMISSION.md`](SUBMISSION.md) for the exact manual deployment steps and required credentials,
+plus the Google Drive checklist and demo video script.
 
 ---
 

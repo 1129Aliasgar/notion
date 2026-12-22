@@ -106,6 +106,12 @@ export async function PATCH(
     return jsonError('The workspace owner always has edit access', 400);
   }
 
+  const target = await prisma.user.findUnique({
+    where: { id: body.userId },
+    select: { id: true },
+  });
+  if (!target) return jsonError('User not found', 404);
+
   const permission = await prisma.pagePermission.upsert({
     where: { pageId_userId: { pageId: params.id, userId: body.userId } },
     update: { role },

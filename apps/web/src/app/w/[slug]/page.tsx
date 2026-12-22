@@ -5,6 +5,7 @@ import { ArrowRight, Clock, FileText, ShieldCheck, Users } from 'lucide-react';
 import { getCurrentUser } from '@/lib/session';
 import { Avatar } from '@/components/ui/Avatar';
 import { NewPageButton } from '@/components/workspace/NewPageButton';
+import { ImportFileButton } from '@/components/workspace/ImportFileButton';
 import { formatRelative } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
@@ -90,7 +91,14 @@ export default async function WorkspaceHomePage({ params }: { params: { slug: st
           </div>
 
           {isMember && (
-            <NewPageButton workspaceId={workspace.id} workspaceSlug={workspace.slug} />
+            <div className="flex flex-wrap items-start justify-end gap-2">
+              <ImportFileButton
+                workspaceId={workspace.id}
+                workspaceSlug={workspace.slug}
+                placement="toolbar"
+              />
+              <NewPageButton workspaceId={workspace.id} workspaceSlug={workspace.slug} />
+            </div>
           )}
         </div>
 

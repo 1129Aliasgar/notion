@@ -15,6 +15,7 @@ import {
   Quote,
   Redo2,
   Strikethrough,
+  Underline as UnderlineIcon,
   Undo2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -123,6 +124,14 @@ export function EditorToolbar({
         onClick={() => chain().toggleItalic().run()}
       >
         <Italic className="h-3.5 w-3.5" />
+      </ToolButton>
+      <ToolButton
+        label="Underline"
+        active={editor.isActive('underline')}
+        disabled={!canEdit}
+        onClick={() => chain().toggleUnderline().run()}
+      >
+        <UnderlineIcon className="h-3.5 w-3.5" />
       </ToolButton>
       <ToolButton
         label="Strikethrough"

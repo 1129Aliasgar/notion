@@ -1,13 +1,13 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { prisma } from '@notion/shared';
-import { ArrowUpRight, Clock, FileText, Layers, Users } from 'lucide-react';
+import { computePageAccess, partitionDocuments, prisma } from '@notion/shared';
+import { ArrowUpRight, FileText, Layers, Users } from 'lucide-react';
 import { getCurrentUser } from '@/lib/session';
 import { Avatar } from '@/components/ui/Avatar';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { UserMenu } from '@/components/UserMenu';
 import { CreateWorkspaceDialog } from '@/components/workspace/CreateWorkspaceDialog';
-import { formatRelative } from '@/lib/utils';
+import { formatRelative, roleLabel } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +19,7 @@ export default async function WorkspacesPage() {
     OR: [{ ownerId: user.id }, { members: { some: { userId: user.id } } }],
   };
 
-  const [workspaces, recentPages] = await Promise.all([
+  const [workspaces, accessiblePages] = await Promise.all([
     prisma.workspace.findMany({
       where: workspaceWhere,
       orderBy: { updatedAt: 'desc' },
@@ -37,15 +37,93 @@ export default async function WorkspacesPage() {
         ],
       },
       orderBy: { updatedAt: 'desc' },
-      take: 6,
       include: {
-        workspace: { select: { name: true, slug: true, icon: true } },
-        createdBy: { select: { name: true, avatarColor: true } },
+        workspace: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            icon: true,
+            ownerId: true,
+            members: { where: { userId: user.id }, select: { userId: true, role: true } },
+          },
+        },
+        createdBy: { select: { id: true, name: true, avatarColor: true } },
+        permissions: { where: { userId: user.id }, select: { userId: true, role: true } },
       },
     }),
   ]);
 
+  // Reuse the single access-control implementation instead of duplicating
+  // ownership or role logic in the dashboard.
+  const documents = accessiblePages.flatMap((page) => {
+    const access = computePageAccess(user.id, page);
+    if (!access) return [];
+    return [{ ...page, access, workspaceOwnerId: page.workspace.ownerId }];
+  });
+  const { myDocuments, sharedDocuments } = partitionDocuments(user.id, documents);
+
   const firstName = user.name.split(/\s+/)[0];
+
+  const renderDocuments = (
+    items: typeof documents,
+    emptyMessage: string,
+    shared: boolean
+  ) => {
+    if (items.length === 0) {
+      return (
+        <p className="rounded-lg border border-notion-200 bg-white px-4 py-6 text-center text-[13px] text-notion-500 dark:border-notion-800 dark:bg-notion-900 dark:text-notion-400">
+          {emptyMessage}
+        </p>
+      );
+    }
+
+    return (
+      <div className="overflow-hidden rounded-xl border border-notion-200 bg-white dark:border-notion-800 dark:bg-notion-900">
+        {items.map((page, index) => (
+          <Link
+            key={page.id}
+            href={`/w/${page.workspace.slug}/p/${page.id}`}
+            className={`flex items-center gap-3 px-4 py-3 transition hover:bg-notion-50 dark:hover:bg-notion-800/60 ${
+              index > 0 ? 'border-t border-notion-100 dark:border-notion-800' : ''
+            }`}
+          >
+            <span className="text-lg">{page.icon}</span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[13px] font-medium text-notion-800 dark:text-notion-100">
+                {page.title}
+              </p>
+              <p className="truncate text-[11px] text-notion-500 dark:text-notion-400">
+                {page.workspace.icon} {page.workspace.name} ·{' '}
+                {shared
+                  ? `Owner: ${page.createdBy.name}`
+                  : `Created by ${page.createdBy.name}`}
+              </p>
+            </div>
+            <div className="hidden items-center gap-2 sm:flex">
+              {shared && page.access.role ? (
+                <span
+                  data-role={page.access.role}
+                  title={roleLabel(page.access.role)}
+                  className="rounded bg-notion-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-notion-500 dark:bg-notion-800 dark:text-notion-400"
+                >
+                  {page.access.role}
+                </span>
+              ) : (
+                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                  Owner
+                </span>
+              )}
+              <Avatar name={page.createdBy.name} color={page.createdBy.avatarColor} size="xs" />
+              <span className="text-[11px] text-notion-400">
+                {formatRelative(page.updatedAt)}
+              </span>
+            </div>
+          </Link>
+        ))}
+      </div>
+    );
+  };
 
   return (
     <main className="min-h-screen bg-notion-50 dark:bg-notion-950">
@@ -77,7 +155,7 @@ export default async function WorkspacesPage() {
               Welcome back, {firstName}
             </h1>
             <p className="mt-1.5 text-[13px] text-notion-500 dark:text-notion-400">
-              Pick a workspace or jump back into a recent page.
+              Pick a workspace, open your documents, or catch up on pages shared with you.
             </p>
           </div>
           <CreateWorkspaceDialog />
@@ -96,7 +174,7 @@ export default async function WorkspacesPage() {
 
           {workspaces.length === 0 ? (
             <div className="rounded-xl border border-dashed border-notion-300 bg-white px-8 py-14 text-center dark:border-notion-700 dark:bg-notion-900">
-              <span className="text-3xl">🗂️</span>
+              <span className="text-3xl">???</span>
               <h3 className="mt-3 text-[15px] font-semibold text-notion-800 dark:text-notion-100">
                 No workspaces yet
               </h3>
@@ -150,44 +228,37 @@ export default async function WorkspacesPage() {
           )}
         </section>
 
-        <section className="mt-10">
+        <section id="my-documents" data-testid="my-documents" className="mt-10">
           <div className="mb-3 flex items-center gap-2">
-            <Clock className="h-4 w-4 text-notion-400" />
+            <FileText className="h-4 w-4 text-notion-400" />
             <h2 className="text-[13px] font-semibold uppercase tracking-wider text-notion-500 dark:text-notion-400">
-              Recently edited
+              My Documents
             </h2>
+            <span className="rounded-full bg-notion-150 px-2 py-0.5 text-[10px] font-semibold text-notion-500 dark:bg-notion-800 dark:text-notion-400">
+              {myDocuments.length}
+            </span>
           </div>
+          {renderDocuments(
+            myDocuments,
+            'Documents you create appear here.',
+            false
+          )}
+        </section>
 
-          {recentPages.length === 0 ? (
-            <p className="rounded-lg border border-notion-200 bg-white px-4 py-6 text-center text-[13px] text-notion-500 dark:border-notion-800 dark:bg-notion-900 dark:text-notion-400">
-              Pages you open will appear here.
-            </p>
-          ) : (
-            <div className="overflow-hidden rounded-xl border border-notion-200 bg-white dark:border-notion-800 dark:bg-notion-900">
-              {recentPages.map((page, index) => (
-                <Link
-                  key={page.id}
-                  href={`/w/${page.workspace.slug}/p/${page.id}`}
-                  className={`flex items-center gap-3 px-4 py-3 transition hover:bg-notion-50 dark:hover:bg-notion-800/60 ${
-                    index > 0 ? 'border-t border-notion-100 dark:border-notion-800' : ''
-                  }`}
-                >
-                  <span className="text-lg">{page.icon}</span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[13px] font-medium text-notion-800 dark:text-notion-100">
-                      {page.title}
-                    </p>
-                    <p className="truncate text-[11px] text-notion-500 dark:text-notion-400">
-                      {page.workspace.icon} {page.workspace.name}
-                    </p>
-                  </div>
-                  <div className="hidden items-center gap-1.5 sm:flex">
-                    <Avatar name={page.createdBy.name} color={page.createdBy.avatarColor} size="xs" />
-                    <span className="text-[11px] text-notion-400">{formatRelative(page.updatedAt)}</span>
-                  </div>
-                </Link>
-              ))}
-            </div>
+        <section id="shared-with-me" data-testid="shared-with-me" className="mt-10">
+          <div className="mb-3 flex items-center gap-2">
+            <Users className="h-4 w-4 text-notion-400" />
+            <h2 className="text-[13px] font-semibold uppercase tracking-wider text-notion-500 dark:text-notion-400">
+              Shared With Me
+            </h2>
+            <span className="rounded-full bg-notion-150 px-2 py-0.5 text-[10px] font-semibold text-notion-500 dark:bg-notion-800 dark:text-notion-400">
+              {sharedDocuments.length}
+            </span>
+          </div>
+          {renderDocuments(
+            sharedDocuments,
+            'No documents have been shared with you yet.',
+            true
           )}
         </section>
 

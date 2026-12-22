@@ -171,44 +171,55 @@ export function ShareDialog({ pageId, pageTitle, open, onClose }: ShareDialogPro
       className="max-w-xl"
     >
       <div className="space-y-4">
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-notion-200 bg-white px-2.5 dark:border-notion-700 dark:bg-notion-900">
-            <Mail className="h-3.5 w-3.5 shrink-0 text-notion-400" />
-            <input
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  void invite();
-                }
-              }}
-              placeholder="teammate@example.com"
-              type="email"
-              className="min-w-0 flex-1 bg-transparent py-2 text-[13px] text-notion-800 outline-none placeholder:text-notion-400 dark:text-notion-100"
-            />
+        {data?.canManage ? (
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-notion-200 bg-white px-2.5 dark:border-notion-700 dark:bg-notion-900">
+              <Mail className="h-3.5 w-3.5 shrink-0 text-notion-400" />
+              <input
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    void invite();
+                  }
+                }}
+                placeholder="teammate@example.com"
+                type="email"
+                aria-label="Invite email"
+                className="min-w-0 flex-1 bg-transparent py-2 text-[13px] text-notion-800 outline-none placeholder:text-notion-400 dark:text-notion-100"
+              />
+            </div>
+            <select
+              value={role}
+              onChange={(event) => setRole(event.target.value as PageRole)}
+              aria-label="Invite role"
+              className="rounded-md border border-notion-200 bg-white px-2 py-2 text-[12px] text-notion-700 outline-none dark:border-notion-700 dark:bg-notion-900 dark:text-notion-200"
+            >
+              {ROLES.map((option) => (
+                <option key={option} value={option}>
+                  {roleLabel(option)}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => void invite()}
+              disabled={!email.trim() || saving}
+              className="flex items-center justify-center gap-1.5 rounded-md bg-accent px-3 py-2 text-[12px] font-semibold text-white transition hover:bg-accent/90 disabled:opacity-40"
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserPlus className="h-3.5 w-3.5" />}
+              Share
+            </button>
           </div>
-          <select
-            value={role}
-            onChange={(event) => setRole(event.target.value as PageRole)}
-            className="rounded-md border border-notion-200 bg-white px-2 py-2 text-[12px] text-notion-700 outline-none dark:border-notion-700 dark:bg-notion-900 dark:text-notion-200"
-          >
-            {ROLES.map((option) => (
-              <option key={option} value={option}>
-                {roleLabel(option)}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() => void invite()}
-            disabled={!email.trim() || saving}
-            className="flex items-center justify-center gap-1.5 rounded-md bg-accent px-3 py-2 text-[12px] font-semibold text-white transition hover:bg-accent/90 disabled:opacity-40"
-          >
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserPlus className="h-3.5 w-3.5" />}
-            Share
-          </button>
-        </div>
+        ) : data && !data.canManage ? (
+          <p className="rounded-md border border-notion-200 bg-notion-50 px-3 py-2 text-[12px] leading-5 text-notion-600 dark:border-notion-700 dark:bg-notion-900 dark:text-notion-300">
+            Your access: {data.access.role ? roleLabel(data.access.role) : 'View'}. Sharing is
+            read-only because only page managers and workspace owners can change access.
+          </p>
+        ) : loading ? (
+          <p className="text-[12px] text-notion-400">Loading sharing settings.</p>
+        ) : null}
 
         <button
           type="button"
@@ -268,10 +279,11 @@ export function ShareDialog({ pageId, pageTitle, open, onClose }: ShareDialogPro
                     <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400">
                       Full access
                     </span>
-                  ) : (
+                  ) : data?.canManage ? (
                     <div className="flex items-center gap-1">
                       <select
                         value={row.effectiveRole}
+                        aria-label={`Role for ${row.user!.name}`}
                         onChange={(event) =>
                           void updateRole(row.userId, event.target.value as PageRole)
                         }
@@ -294,6 +306,10 @@ export function ShareDialog({ pageId, pageTitle, open, onClose }: ShareDialogPro
                         </button>
                       )}
                     </div>
+                  ) : (
+                    <span className="rounded bg-notion-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-notion-500 dark:bg-notion-800 dark:text-notion-400">
+                      {roleLabel(row.effectiveRole as PageRole)}
+                    </span>
                   )}
                 </div>
               ))
